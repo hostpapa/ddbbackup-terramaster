@@ -17,6 +17,7 @@ config.ini                       deb:usr/local/ddbbackup/config.ini
 ddbbackup.lang                   deb:usr/local/ddbbackup/ddbbackup.lang
 images/icons/ddbbackup.svg       deb:usr/local/ddbbackup/images/icons/ddbbackup.svg
 init.d/ddbbackup.service         deb:usr/local/ddbbackup/init.d/ddbbackup.service
+nginx/ddbbackup.conf             deb:usr/local/ddbbackup/nginx/ddbbackup.conf
 DEBIAN/postinst                  ctl:postinst
 DEBIAN/prerm                     ctl:prerm
 DEBIAN/postrm                    ctl:postrm
@@ -29,3 +30,5 @@ DEBIAN/postrm                    ctl:postrm
 .github/scan/get-gitleaks.sh     src
 .github/scan/custom_rules.py     src
 .github/scan/gitleaks-config.toml src
+.github/scan/webui_unpack.py     src
+.github/scan/image_unpack.py     src

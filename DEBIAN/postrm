@@ -10,6 +10,11 @@ case "$1" in
             rm -f "/etc/systemd/system/$APPID.service"
         fi
         systemctl daemon-reload || true
+        # The socket ddb_wserv left in TOS's /var/api (DDB_WSERV_SOCKET); it
+        # isn't removed when the service stops. Only a socket is removed.
+        if [ -S "/var/api/$APPID.sock" ]; then
+            rm -f "/var/api/$APPID.sock"
+        fi
         ;;
 esac
 if [ "$1" = purge ]; then

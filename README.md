@@ -21,8 +21,9 @@ agent's binaries are proprietary and ship only in the release package.
 2. In **Control Panel → Shared Folders**, give the `allusers` group access
    to each shared folder to back up: **Read** to back it up, **Read/Write**
    to also restore files into it.
-3. Open the app from the App Center and sign in with your Data Deposit Box
-   account. This registers the NAS as a device on that account.
+3. Open the app from the App Center (TOS asks you to sign in to TOS first,
+   if you haven't) and sign in with your Data Deposit Box account. This
+   registers the NAS as a device on that account.
 4. Choose the folders to back up, and restore files, in the Data Deposit
    Box web portal.
 
@@ -32,20 +33,24 @@ agent's binaries are proprietary and ship only in the release package.
 |---|---|
 | Runs as the dedicated user `ddbbackup`, never as root | |
 | Member of `allusers` | TOS has no per-app folder access: the agent reads (and, for restore, writes) the shared folders the administrator opens to `allusers`, and no others |
-| Port 44883/tcp, listening | The sign-in page that **Open** shows (see Network) |
+| Socket `/var/api/ddbbackup.sock` | TOS passes the sign-in page's requests to it, behind the TOS login (see Network) |
 | Outbound HTTPS (443) | Backup and restore with Data Deposit Box servers |
 
 ## Network
 
-- **Port 44883/tcp** serves only the sign-in page and its images. It shows
-  no files, folders or settings of the NAS. Once the NAS is signed in, the
-  page sends the browser on to the Data Deposit Box web portal, which has
-  its own sign-in. The account password goes from the page to Data Deposit
-  Box over HTTPS and is not stored on the NAS.
+- **No listening port.** TOS serves the sign-in page at `/ddbbackup/`
+  behind the TOS login, and passes the page's requests to the app's socket,
+  `/var/api/ddbbackup.sock` (mode 660, owner `ddbbackup`), only for a TOS
+  user who is signed in and may open the app. The app answers only whether
+  the NAS is signed in, and the sign-in and sign-up forms; it shows no
+  files, folders or settings of the NAS. Once the NAS is signed in, the page
+  sends the browser on to the Data Deposit Box web portal, which has its own
+  sign-in. The account password goes from your browser to TOS as TOS's own
+  pages do (over HTTPS if you open TOS that way), and from the app to Data
+  Deposit Box over HTTPS. It is not stored on the NAS.
 - **Outbound HTTPS** to Data Deposit Box servers only: `service.acpana.com`
   (backup service), `connect.datadepositbox.com` (account check at sign-in),
-  `datadepositbox.com` (current sign-in page), and the storage servers the
-  service assigns to the account.
+  and the storage servers the service assigns to the account.
 - Files are encrypted on the NAS before upload.
 
 ## Files in the package
@@ -58,10 +63,13 @@ install. Read-only to the running app.
 | `config.ini` | App Center metadata |
 | `ddbbackup.lang` | Name and description, 26 languages |
 | `images/icons/ddbbackup.svg` | Icon |
-| `init.d/ddbbackup.service` | systemd unit: runs as `ddbbackup`, `ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true` |
-| `ddbbackup.env` | Where the agent keeps its files (below) |
+| `init.d/ddbbackup.service` | systemd unit: runs as `ddbbackup`, `ProtectSystem=strict`, `NoNewPrivileges=true`; no `PrivateTmp`, which would hide TOS's `/var/api` |
+| `ddbbackup.env` | Where the agent keeps its files (below), and its socket |
+| `webui.bz2` | The sign-in page TOS serves: HTML, script, stylesheet and images |
+| `nginx/ddbbackup.conf` | TOS's route to the page, `/ddbbackup/` |
 | `bin/ddb_launcher`, `bin/ddb_backup`, `bin/ddb_wserv` | The agent: launcher, backup and restore, sign-in page |
-| `config/` | Server and brand settings (`configuration.xml`), version, the shared folder list script, the sign-in page and its images |
+| `bin/prep_api.sh` | Runs as root before the agent starts: makes sure TOS's `/tmp/api` is there and only root's, and removes a `ddbbackup.sock` there that isn't the agent's (or stops the start if it can't), so nobody else can take the page's requests |
+| `config/` | Server and brand settings (`configuration.xml`), version, the shared folder list script |
 | `THIRD-PARTY-NOTICES.txt` | Licences of the open-source code the agent uses |
 
 ## Runtime file manifest
@@ -90,20 +98,23 @@ unless noted.
 | `/usr/local/ddbbackup/logs/ps.txt` | List of running processes, for support | Text | On a support request | Replaced each time | As above |
 | `/usr/local/ddbbackup/logs/crash_YYYYMMDD_HHMMSS.txt` | Crash report (mode 600) | Text | If the agent crashes | A few KB each | The newest 19 are kept |
 | `/run/ddbbackup/ddb_backup.pid`, `ddb_wserv.pid` | Single-instance locks | Empty files | At start | 0 bytes | Removed by systemd when the service stops (`RuntimeDirectory`) |
-| Service-private `/tmp`, `/var/tmp` | SQLite's temporary files for large queries | Binary | Rarely | Removed by SQLite at once | Wiped by systemd when the service stops (`PrivateTmp=true`) |
+| `/var/api/ddbbackup.sock` | Where TOS passes the sign-in page's requests (mode 660) | Unix socket | At start; an old one is replaced | 0 bytes | Removed at uninstall; TOS's `/var/api` is `/tmp/api`, which the NAS clears when it restarts |
+| `/tmp/api` | TOS's folder for app sockets, which `/var/api` leads to | Directory | Only if it's missing at start: `prep_api.sh` creates it as TOS does (root's, mode 1777) | | TOS's; never removed by the app |
+| `etilqs_*` in `data/` | SQLite's temporary files for large queries (`TMPDIR`) | Binary | Rarely | Removed by SQLite at once | Temporary |
 | Shared folders you restore into | Restored files, owned by `ddbbackup` | Your files | When you restore to the NAS from the web portal | The files you restore | Yours: never deleted by the app |
 
-The app writes nothing to the shared system `/tmp`, `/etc` or anywhere else
-outside the paths above.
+The app writes nothing to `/etc` or anywhere else outside the paths above.
+In the shared `/tmp` it writes only its socket, in TOS's `/tmp/api`, which
+it creates as TOS does only if it's missing.
 
 ## Upgrade and uninstall
 
 - **Upgrade** (App Center): the app stops, the old version is removed
   keeping `data/` and `logs/`, and the new version starts. The NAS stays
   signed in as the same device.
-- **Uninstall**, "Delete all config files" unticked: the app, its service
-  and its files are removed; `data/` and `logs/` are kept, so a reinstall
-  comes back signed in as the same device.
+- **Uninstall**, "Delete all config files" unticked: the app, its service,
+  its socket and its files are removed; `data/` and `logs/` are kept, so a
+  reinstall comes back signed in as the same device.
 - **Uninstall**, ticked: `data/` and `logs/` are deleted too, and
   `ddbbackup` leaves `allusers`. A reinstall registers a new device.
 - Neither touches your shared folders or the backups held by Data Deposit

@@ -5,7 +5,8 @@
 # three; no process outlives a stop or an upgrade.
 [Unit]
 Description=Data Deposit Box backup agent
-After=network-online.target
+# TOS creates /tmp/api, which /var/api links to, in its tmpfiles setup.
+After=network-online.target systemd-tmpfiles-setup.service
 Wants=network-online.target
 StartLimitBurst=5
 StartLimitIntervalSec=60
@@ -16,6 +17,10 @@ User=ddbbackup
 Group=ddbbackup
 WorkingDirectory=/usr/local/ddbbackup
 EnvironmentFile=/usr/local/ddbbackup/ddbbackup.env
+# As root and outside the sandbox ("+"): TOS's socket folder is there and
+# only root's, and no other socket sits where ddb_wserv's goes. The agent
+# isn't started otherwise; prep_api.sh says why.
+ExecStartPre=+/usr/local/ddbbackup/bin/prep_api.sh
 ExecStart=/usr/local/ddbbackup/bin/ddb_launcher
 # Start it again if the launcher dies or fails (a crash, a failed fork), but
 # not after a stop: it exits 0 on SIGTERM and on the stop flag. With
@@ -29,7 +34,14 @@ TimeoutStopSec=10
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
-PrivateTmp=true
+# No PrivateTmp: TOS's /var/api, where ddb_wserv puts its socket for TOS
+# (DDB_WSERV_SOCKET), is a link to /tmp/api, and a private /tmp would hide it
+# from TOS (TOS 7 guide, 12.7). No TemporaryFileSystem for /tmp either: on
+# TOS's systemd (249) it hides /tmp/api even with BindPaths=/tmp/api, from
+# the agent and from prep_api.sh. The shared /tmp stays read-only, and only
+# /var/api is writable; temporary files go in data/ (TMPDIR). /var/api must
+# be there: with no "-", the start fails if it isn't.
+ReadWritePaths=/var/api
 # The volumes are writable so a restore can put files back into the shared
 # folders the user granted; file permissions still decide which ones. "-"
 # ignores a volume the NAS doesn't have.

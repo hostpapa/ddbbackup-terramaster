@@ -40,8 +40,14 @@ case "$1" in
     configure)
         systemctl enable "$UNIT"
         # The old prerm stopped the service on an upgrade; restart rather than
-        # start in case an older version's prerm didn't.
-        systemctl restart "$UNIT"
+        # start in case an older version's prerm didn't. A start that fails
+        # (prep_api.sh refusing TOS's socket folder, say) doesn't fail the
+        # install: the App Center upgrades by removing the old version first,
+        # so a failed install would leave no app at all. The app shows as not
+        # running, and the journal says why.
+        if ! systemctl restart "$UNIT"; then
+            echo "$APPID installed, but its service didn't start: see journalctl -u $UNIT" >&2
+        fi
         ;;
     abort-upgrade|abort-remove|abort-deconfigure)
         # An upgrade or removal failed after prerm stopped (and on remove,

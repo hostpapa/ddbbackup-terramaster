@@ -10,7 +10,19 @@ The first form is run by gate.sh on its scan view: VIEW holds every file
 under a neutral name (f000001.txt), text as it is and anything else as its
 strings, and INDEX maps each one to its real path ("<view name> TAB
 text|strings TAB <real path>"). File names are checked as well as content,
-and strings with looser rules (see compile_rules). Prints "path:line:
+and strings with looser rules (see compile_rules).
+
+A kind of os-text or os-strings marks a file of a container image's
+operating system layer that gate.sh has checked is byte for byte an AlmaLinux
+package's (image_os_check.py, class "package"). It gets every rule but the
+ones upstream content always trips: email (packagers' and authors'
+addresses), private-ip (examples in documentation and certificates) and
+key-file (the system's CA bundles). Whatever is ours, or names us (the
+denylist, internal hosts and links, build paths, private keys), is still
+found there. A kind of x=<rule>+<rule>:text (or :strings) marks a file that
+skips only those rules: one the image's install scripts made, which
+publish/image-generated.txt lists with the rules its content always trips
+(the rpm database's packager addresses, say). Prints "path:line:
 rule" for each hit and exits 1 if there is any. Without --show the matched
 text isn't printed: CI logs on a public repository are public, and printing
 an internal address there would leak it.
@@ -87,6 +99,28 @@ CONTENT_RULES = [
     ("private-key",
      r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----", []),
 ]
+
+# The rules a file of the image's operating system layer that is exactly a
+# package's skips (see the docstring): what its upstream content always
+# matches. key-file is the check of file names.
+UPSTREAM_SKIP = frozenset({"email", "private-ip", "key-file"})
+SKIPPABLE = UPSTREAM_SKIP
+
+
+def parse_kind(kind):
+    """(text|strings, the rules a file skips) from an index row's kind; see
+    the docstring. Anything else is an error, not a file that gets no rules."""
+    skips = frozenset()
+    if kind.startswith("os-"):
+        kind, skips = kind[3:], UPSTREAM_SKIP
+    elif kind.startswith("x="):
+        named, _, kind = kind[2:].partition(":")
+        skips = frozenset(named.split("+"))
+        if not skips <= SKIPPABLE:
+            sys.exit(f"custom_rules.py: unknown rules to skip in the index: {sorted(skips - SKIPPABLE)}")
+    if kind not in ("text", "strings"):
+        sys.exit(f"custom_rules.py: unknown kind in the index: {kind!r}")
+    return kind, skips
 
 # Key, certificate and credential files, by name.
 KEY_FILE = re.compile(
@@ -181,13 +215,17 @@ def scan(view, index, denylist, show):
 
     with open(index, encoding="utf-8") as f:
         rows = [line.rstrip("\n").split("\t", 2) for line in f if line.strip()]
+    def without(rules, skips):
+        return [r for r in rules if r[0] not in skips]
+
     for name, kind, real in rows:
+        kind, skips = parse_kind(kind)
         where = f"{real} (strings)" if kind == "strings" else real
-        if KEY_FILE.search(real):
+        if KEY_FILE.search(real) and "key-file" not in skips:
             report(where, "key-file", "")
-        for rule, text in hits_in(real, text_rules):   # the name is published too
+        for rule, text in hits_in(real, without(text_rules, skips)):   # the name is published too
             report(f"{where} (name)", rule, text)
-        rules = strings_rules if kind == "strings" else text_rules
+        rules = without(strings_rules if kind == "strings" else text_rules, skips)
         with open(os.path.join(view, name), encoding="utf-8", errors="replace") as f:
             for lineno, line in enumerate(f, 1):
                 for rule, text in hits_in(line, rules):
